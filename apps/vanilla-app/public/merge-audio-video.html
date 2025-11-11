@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Audio Video Merger - FFmpeg.wasm</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="/assets/ffmpeg/package/dist/umd/ffmpeg.js"></script>
+    <script src="/assets/util/package/dist/umd/index.js"></script>
+    <style>
+      .container {
+        max-width: 800px;
+        margin: 0 auto;
+        padding: 20px;
+      }
+      .file-input-group {
+        margin: 20px 0;
+        padding: 15px;
+        border: 2px dashed #ccc;
+        border-radius: 8px;
+        background-color: #f9f9f9;
+      }
+      .file-input-group label {
+        display: block;
+        font-weight: bold;
+        margin-bottom: 8px;
+        color: #333;
+      }
+      .file-input-group input[type="file"] {
+        width: 100%;
+        padding: 8px;
+        border: 1px solid #ddd;
+        border-radius: 4px;
+        background-color: white;
+      }
+      .file-info {
+        margin-top: 8px;
+        font-size: 14px;
+        color: #666;
+      }
+      button {
+        padding: 12px 24px;
+        font-size: 16px;
+        font-weight: bold;
+        color: white;
+        background-color: #007bff;
+        border: none;
+        border-radius: 6px;
+        cursor: pointer;
+        margin: 10px 5px;
+        transition: background-color 0.3s;
+      }
+      button:hover:not(:disabled) {
+        background-color: #0056b3;
+      }
+      button:disabled {
+        background-color: #ccc;
+        cursor: not-allowed;
+      }
+      button.download {
+        background-color: #28a745;
+      }
+      button.download:hover:not(:disabled) {
+        background-color: #218838;
+      }
+      #message {
+        margin: 20px 0;
+        padding: 12px;
+        border-radius: 6px;
+        font-weight: bold;
+      }
+      #message.info {
+        background-color: #d1ecf1;
+        color: #0c5460;
+        border: 1px solid #bee5eb;
+      }
+      #message.success {
+        background-color: #d4edda;
+        color: #155724;
+        border: 1px solid #c3e6cb;
+      }
+      #message.error {
+        background-color: #f8d7da;
+        color: #721c24;
+        border: 1px solid #f5c6cb;
+      }
+      .progress-bar {
+        width: 100%;
+        height: 30px;
+        background-color: #e9ecef;
+        border-radius: 4px;
+        overflow: hidden;
+        margin: 10px 0;
+        display: none;
+      }
+      .progress-bar-fill {
+        height: 100%;
+        background-color: #007bff;
+        transition: width 0.3s;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: white;
+        font-weight: bold;
+      }
+      #output-video {
+        width: 100%;
+        max-width: 640px;
+        margin: 20px 0;
+        border-radius: 8px;
+        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+      }
+      .button-group {
+        margin: 20px 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>Audio & Video Merger</h1>
+      <p>Combine separate audio and video files into a single video file using FFmpeg.wasm</p>
+
+      <div class="file-input-group">
+        <label for="video-uploader">Select Video File:</label>
+        <input type="file" id="video-uploader" accept="video/*">
+        <div class="file-info" id="video-info">No file selected</div>
+      </div>
+
+      <div class="file-input-group">
+        <label for="audio-uploader">Select Audio File:</label>
+        <input type="file" id="audio-uploader" accept="audio/*">
+        <div class="file-info" id="audio-info">No file selected</div>
+      </div>
+
+      <div class="button-group">
+        <button id="merge-button" disabled>Merge Audio & Video</button>
+        <button id="download-button" class="download" disabled>Download Merged Video</button>
+      </div>
+
+      <div class="progress-bar" id="progress-bar">
+        <div class="progress-bar-fill" id="progress-bar-fill">0%</div>
+      </div>
+
+      <p id="message"></p>
+
+      <video id="output-video" controls style="display: none;"></video>
+    </div>
+
+    <script>
+      const { fetchFile } = FFmpegUtil;
+      const { FFmpeg } = FFmpegWASM;
+      let ffmpeg = null;
+      let videoFile = null;
+      let audioFile = null;
+      let mergedVideoBlob = null;
+
+      const videoUploader = document.getElementById('video-uploader');
+      const audioUploader = document.getElementById('audio-uploader');
+      const videoInfo = document.getElementById('video-info');
+      const audioInfo = document.getElementById('audio-info');
+      const mergeButton = document.getElementById('merge-button');
+      const downloadButton = document.getElementById('download-button');
+      const message = document.getElementById('message');
+      const progressBar = document.getElementById('progress-bar');
+      const progressBarFill = document.getElementById('progress-bar-fill');
+      const outputVideo = document.getElementById('output-video');
+
+      function updateMessage(text, type = 'info') {
+        message.textContent = text;
+        message.className = type;
+      }
+
+      function updateProgress(progress) {
+        const percent = Math.round(progress * 100);
+        progressBarFill.style.width = percent + '%';
+        progressBarFill.textContent = percent + '%';
+      }
+
+      function checkFilesSelected() {
+        if (videoFile && audioFile) {
+          mergeButton.disabled = false;
+        } else {
+          mergeButton.disabled = true;
+        }
+      }
+
+      videoUploader.addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (file) {
+          videoFile = file;
+          videoInfo.textContent = `Selected: ${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)`;
+          checkFilesSelected();
+        }
+      });
+
+      audioUploader.addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (file) {
+          audioFile = file;
+          audioInfo.textContent = `Selected: ${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)`;
+          checkFilesSelected();
+        }
+      });
+
+      async function loadFFmpeg() {
+        if (ffmpeg === null) {
+          updateMessage('Loading FFmpeg...', 'info');
+          ffmpeg = new FFmpeg();
+
+          ffmpeg.on("log", ({ message }) => {
+            console.log(message);
+          });
+
+          ffmpeg.on("progress", ({ progress, time }) => {
+            updateProgress(progress);
+            const seconds = (time / 1000000).toFixed(2);
+            updateMessage(`Processing... ${Math.round(progress * 100)}% (${seconds}s)`, 'info');
+          });
+
+          try {
+            await ffmpeg.load({
+              coreURL: "/assets/core/package/dist/umd/ffmpeg-core.js",
+            });
+            updateMessage('FFmpeg loaded successfully!', 'success');
+          } catch (error) {
+            updateMessage(`Error loading FFmpeg: ${error.message}`, 'error');
+            throw error;
+          }
+        }
+      }
+
+      async function mergeFiles() {
+        try {
+          mergeButton.disabled = true;
+          downloadButton.disabled = true;
+          outputVideo.style.display = 'none';
+          progressBar.style.display = 'block';
+          updateProgress(0);
+
+          // Load FFmpeg if not already loaded
+          await loadFFmpeg();
+
+          // Get file extensions
+          const videoExt = videoFile.name.split('.').pop();
+          const audioExt = audioFile.name.split('.').pop();
+          const videoName = `input_video.${videoExt}`;
+          const audioName = `input_audio.${audioExt}`;
+
+          updateMessage('Writing files to virtual filesystem...', 'info');
+
+          // Write files to FFmpeg's virtual filesystem
+          await ffmpeg.writeFile(videoName, await fetchFile(videoFile));
+          await ffmpeg.writeFile(audioName, await fetchFile(audioFile));
+
+          updateMessage('Merging audio and video...', 'info');
+
+          // Execute FFmpeg command to merge audio and video
+          // -i: input files
+          // -c:v copy: copy video codec (no re-encoding)
+          // -c:a aac: encode audio to AAC
+          // -strict experimental: allow experimental codecs
+          await ffmpeg.exec([
+            '-i', videoName,
+            '-i', audioName,
+            '-c:v', 'copy',
+            '-c:a', 'aac',
+            '-strict', 'experimental',
+            '-shortest',
+            'output.mp4'
+          ]);
+
+          updateMessage('Reading merged video...', 'info');
+
+          // Read the output file
+          const data = await ffmpeg.readFile('output.mp4');
+
+          // Create blob and display video
+          mergedVideoBlob = new Blob([data.buffer], { type: 'video/mp4' });
+          const videoURL = URL.createObjectURL(mergedVideoBlob);
+
+          outputVideo.src = videoURL;
+          outputVideo.style.display = 'block';
+
+          downloadButton.disabled = false;
+          progressBar.style.display = 'none';
+          updateMessage('Successfully merged audio and video!', 'success');
+
+        } catch (error) {
+          console.error('Merge error:', error);
+          updateMessage(`Error: ${error.message}`, 'error');
+          progressBar.style.display = 'none';
+        } finally {
+          mergeButton.disabled = false;
+        }
+      }
+
+      function downloadMergedVideo() {
+        if (!mergedVideoBlob) {
+          updateMessage('No merged video available to download', 'error');
+          return;
+        }
+
+        const url = URL.createObjectURL(mergedVideoBlob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'merged-video.mp4';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+
+        updateMessage('Download started!', 'success');
+      }
+
+      mergeButton.addEventListener('click', mergeFiles);
+      downloadButton.addEventListener('click', downloadMergedVideo);
+
+      // Initial message
+      updateMessage('Select both video and audio files to begin', 'info');
+    </script>
+  </body>
+</html>
